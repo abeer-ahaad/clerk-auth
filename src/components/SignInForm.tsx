@@ -23,8 +23,11 @@ import z from "zod"
 import { signInSchema } from "@/utils/schemas"
 import { zodResolver } from "@hookform/resolvers/zod"
 import Link from "next/link"
+import { useSignIn } from "@clerk/nextjs"
+import type { OAuthStrategy } from "@clerk/types"
 
 export default function SignInForm() {
+  const { signIn, isLoaded, setActive } = useSignIn()
   const form = useForm<z.infer<typeof signInSchema>>({
     resolver: zodResolver(signInSchema),
     defaultValues: {
@@ -33,8 +36,59 @@ export default function SignInForm() {
     },
   })
 
-  function onSubmit(values: z.infer<typeof signInSchema>) {
-    console.log(values)
+  async function onSubmit(values: z.infer<typeof signInSchema>) {
+    const { success, data: safeValues } = signInSchema.safeParse(values)
+
+    if (!success) {
+      console.error("Form Validation Failed")
+      throw new Error("Form Validation Failed")
+    }
+
+    if (!isLoaded) return
+
+    try {
+      const signInAttempt = await signIn.create({
+        identifier: safeValues.email,
+        password: safeValues.password,
+      })
+      if (signInAttempt.status === "complete") {
+        await setActive({
+          session: signInAttempt.createdSessionId,
+          // navigate: async ({ session }) => {
+          //   if (session?.currentTask) {
+          //     // Check for tasks and navigate to custom UI to help users resolve them
+          //     // See https://clerk.com/docs/custom-flows/overview#session-tasks
+          //     console.log(session?.currentTask)
+          //     return
+          //   }
+
+          //   router.push("/")
+          // },
+        })
+      } else {
+        // If the status is not complete, check why. User may need to
+        // complete further steps.
+        console.error(JSON.stringify(signInAttempt, null, 2))
+      }
+    } catch (error) {
+      console.error("Sign In Failed", error)
+      throw new Error("Sign In Failed")
+    }
+  }
+
+  async function handleSignInWithGoogle(strategy: OAuthStrategy) {
+    if (!isLoaded) return
+
+    try {
+      await signIn.authenticateWithRedirect({
+        strategy,
+        redirectUrl: "/sign-in/sso-callback",
+        redirectUrlComplete: "/",
+      })
+    } catch (error) {
+      console.error("Sign In with Google Failed", error)
+      throw new Error("Sign In with Google Failed")
+    }
   }
 
   return (
@@ -95,7 +149,11 @@ export default function SignInForm() {
         </Form>
       </CardContent>
       <CardFooter className="flex-col gap-2">
-        <Button variant="outline" className="w-full">
+        <Button
+          onClick={() => handleSignInWithGoogle("oauth_google")}
+          variant="outline"
+          className="w-full"
+        >
           Login with Google
         </Button>
       </CardFooter>
